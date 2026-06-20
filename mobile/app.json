@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "Lingua Translate AI",
+    "slug": "lingua-translate-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0ea5e9"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.linguatranslate.ai",
+      "buildNumber": "1"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0ea5e9"
+      },
+      "package": "com.linguatranslate.ai",
+      "versionCode": 1
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Allow Lingua AI to use Face ID to keep your account secure."
+        }
+      ]
+    ],
+    "scheme": "linguaai",
+    "extra": {
+      "eas": {
+        "projectId": "lingua-translate-ai"
+      }
+    }
+  }
+}
