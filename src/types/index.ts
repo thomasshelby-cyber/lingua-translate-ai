@@ -47,6 +47,7 @@ export interface SearchHistoryItem {
   user_id: string;
   word: string;
   results_count: number;
+  language_detected: string | null;
   created_at: string;
 }
 

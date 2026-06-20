@@ -4,7 +4,7 @@ import { Word, SearchHistoryItem } from '../types';
 import {
   Search, X, SlidersHorizontal, BookOpen, Clock, TrendingUp, ArrowRight,
   Sparkles, Volume2, Tag, Lightbulb, AlertCircle, Languages, CheckCircle2,
-  ChevronDown, ChevronUp, Trash2, AlertTriangle
+  ChevronDown, ChevronUp, Trash2, AlertTriangle, Lock, Eye, EyeOff
 } from 'lucide-react';
 import WordCard from '../components/WordCard';
 import { useAuthStore } from '../stores/authStore';
@@ -322,16 +322,25 @@ export default function DictionaryPage() {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(true);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const HISTORY_PAGE_SIZE = 20;
 
-  const loadSearchHistory = useCallback(async () => {
+  const loadSearchHistory = useCallback(async (page = 1) => {
     if (!user) return;
-    const { data } = await supabase
+    const from = (page - 1) * HISTORY_PAGE_SIZE;
+    const to = from + HISTORY_PAGE_SIZE - 1;
+    const { data, count } = await supabase
       .from('search_history')
-      .select('*')
+      .select('*', { count: 'exact' })
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
-      .limit(10);
-    if (data) setSearchHistory(data);
+      .range(from, to);
+    if (data) {
+      setSearchHistory(prev => page === 1 ? data : [...prev, ...data]);
+      if (count !== null) setHistoryTotal(count);
+    }
   }, [user]);
 
   const loadFavorites = useCallback(async () => {
@@ -341,7 +350,7 @@ export default function DictionaryPage() {
   }, [user]);
 
   useEffect(() => {
-    loadSearchHistory();
+    loadSearchHistory(1);
     loadFavorites();
   }, [loadSearchHistory, loadFavorites]);
 
@@ -352,6 +361,7 @@ export default function DictionaryPage() {
     setDeleteError(null);
     // Optimistic removal
     setSearchHistory(prev => prev.filter(item => item.id !== id));
+    setHistoryTotal(prev => Math.max(0, prev - 1));
     const { error } = await supabase
       .from('search_history')
       .delete()
@@ -360,7 +370,7 @@ export default function DictionaryPage() {
     if (error) {
       // Rollback on failure
       setDeleteError('Failed to delete — please try again.');
-      loadSearchHistory();
+      loadSearchHistory(1);
     }
     setDeletingId(null);
   };
@@ -371,13 +381,14 @@ export default function DictionaryPage() {
     setConfirmClearAll(false);
     setDeleteError(null);
     setSearchHistory([]);
+    setHistoryTotal(0);
     const { error } = await supabase
       .from('search_history')
       .delete()
       .eq('user_id', user.id);
     if (error) {
       setDeleteError('Failed to clear history — please try again.');
-      loadSearchHistory();
+      loadSearchHistory(1);
     }
     setClearingAll(false);
   };
@@ -420,8 +431,43 @@ export default function DictionaryPage() {
     setResponse(result);
 
     if (user && result.searchTerm) {
-      await supabase.from('search_history').insert({ word: result.searchTerm, results_count: result.results.length });
-      loadSearchHistory();
+      // Detect language from AI sentence result if available
+      const detectedLang = result.results.length > 0 && isSentenceResult(result.results[0])
+        ? (result.results[0] as AISentenceResult).detected_language ?? null
+        : null;
+
+      await supabase.from('search_history').insert({
+        user_id: user.id,
+        word: result.searchTerm,
+        results_count: result.results.length,
+        language_detected: detectedLang,
+      });
+
+      // Auto-cleanup: keep only the most recent 200 records per user
+      const { count } = await supabase
+        .from('search_history')
+        .select('*', { count: 'exact', head: true })
+        .eq('user_id', user.id);
+
+      if (count && count > 200) {
+        const excess = count - 200;
+        const { data: oldest } = await supabase
+          .from('search_history')
+          .select('id')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: true })
+          .limit(excess);
+        if (oldest && oldest.length > 0) {
+          await supabase
+            .from('search_history')
+            .delete()
+            .in('id', oldest.map(r => r.id))
+            .eq('user_id', user.id);
+        }
+      }
+
+      setHistoryPage(1);
+      loadSearchHistory(1);
     }
 
     setLoading(false);
@@ -640,36 +686,54 @@ export default function DictionaryPage() {
                   </div>
                   <h3 className="font-semibold text-surface-900 dark:text-surface-100 text-sm">Recent Searches</h3>
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface-100 dark:bg-surface-800 text-surface-500 dark:text-surface-400">
-                    {searchHistory.length}
+                    {historyTotal}
+                  </span>
+                  <span className="flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400 border border-emerald-200/40 dark:border-emerald-800/30">
+                    <Lock className="w-2.5 h-2.5" strokeWidth={2} />
+                    Private
                   </span>
                 </div>
-                {/* Clear All */}
-                {confirmClearAll ? (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-surface-500">Clear all?</span>
-                    <button
-                      onClick={clearAllHistory}
-                      disabled={clearingAll}
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-red-500 text-white hover:bg-red-600 disabled:opacity-50 transition-colors"
-                    >
-                      {clearingAll ? 'Clearing…' : 'Yes, clear'}
-                    </button>
-                    <button
-                      onClick={() => setConfirmClearAll(false)}
-                      className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-surface-100 dark:bg-surface-800 text-surface-600 dark:text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
+                <div className="flex items-center gap-2">
+                  {/* Show / Hide toggle */}
                   <button
-                    onClick={() => setConfirmClearAll(true)}
-                    className="flex items-center gap-1 text-xs text-surface-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                    onClick={() => setShowHistory(v => !v)}
+                    className="flex items-center gap-1 text-xs text-surface-400 hover:text-surface-600 dark:hover:text-surface-300 transition-colors"
+                    title={showHistory ? 'Hide history' : 'Show history'}
                   >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
-                    Clear all
+                    {showHistory
+                      ? <EyeOff className="w-3.5 h-3.5" strokeWidth={2} />
+                      : <Eye className="w-3.5 h-3.5" strokeWidth={2} />
+                    }
+                    <span className="hidden sm:inline">{showHistory ? 'Hide' : 'Show'}</span>
                   </button>
-                )}
+                  {/* Clear All */}
+                  {confirmClearAll ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-surface-500">Clear all?</span>
+                      <button
+                        onClick={clearAllHistory}
+                        disabled={clearingAll}
+                        className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-red-500 text-white hover:bg-red-600 disabled:opacity-50 transition-colors"
+                      >
+                        {clearingAll ? 'Clearing…' : 'Yes, clear'}
+                      </button>
+                      <button
+                        onClick={() => setConfirmClearAll(false)}
+                        className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-surface-100 dark:bg-surface-800 text-surface-600 dark:text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmClearAll(true)}
+                      className="flex items-center gap-1 text-xs text-surface-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
+                      Clear all
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Error message */}
@@ -684,64 +748,85 @@ export default function DictionaryPage() {
               )}
 
               {/* History items */}
-              <div className="flex flex-wrap gap-2">
-                {searchHistory.map((item) => {
-                  const isDeleting = deletingId === item.id;
-                  const isPendingConfirm = confirmDeleteId === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      className={cn(
-                        'group flex items-center gap-1 rounded-lg border transition-all duration-200',
-                        isPendingConfirm
-                          ? 'bg-red-50 dark:bg-red-950/20 border-red-200/60 dark:border-red-800/40 pl-3 pr-1.5 py-1.5'
-                          : 'bg-surface-50 dark:bg-surface-800/60 border-surface-200/40 dark:border-surface-700/30 pl-3 pr-1.5 py-1.5'
-                      )}
+              {showHistory && (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {searchHistory.map((item) => {
+                      const isDeleting = deletingId === item.id;
+                      const isPendingConfirm = confirmDeleteId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={cn(
+                            'group flex items-center gap-1 rounded-lg border transition-all duration-200',
+                            isPendingConfirm
+                              ? 'bg-red-50 dark:bg-red-950/20 border-red-200/60 dark:border-red-800/40 pl-3 pr-1.5 py-1.5'
+                              : 'bg-surface-50 dark:bg-surface-800/60 border-surface-200/40 dark:border-surface-700/30 pl-3 pr-1.5 py-1.5'
+                          )}
+                        >
+                          {isPendingConfirm ? (
+                            <>
+                              <span className="text-xs text-red-600 dark:text-red-400 font-medium">Delete "{item.word}"?</span>
+                              <button
+                                onClick={() => deleteHistoryItem(item.id)}
+                                className="ml-1.5 p-1 rounded text-red-500 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors"
+                                title="Confirm delete"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="p-1 rounded text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors"
+                                title="Cancel"
+                              >
+                                <X className="w-3.5 h-3.5" strokeWidth={2} />
+                              </button>
+                            </>
+                          ) : isDeleting ? (
+                            <>
+                              <span className="text-sm text-surface-400 font-medium">{item.word}</span>
+                              <div className="ml-1.5 w-3.5 h-3.5 border-2 border-surface-300 border-t-transparent rounded-full animate-spin" />
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => { setQuery(item.word); searchWords(item.word); setConfirmDeleteId(null); }}
+                                className="text-sm text-surface-600 dark:text-surface-400 font-medium hover:text-surface-800 dark:hover:text-surface-200 transition-colors"
+                              >
+                                {item.word}
+                              </button>
+                              {item.language_detected && (
+                                <span className="ml-0.5 text-[10px] text-surface-400 font-mono">{item.language_detected}</span>
+                              )}
+                              <button
+                                onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(item.id); }}
+                                className="ml-1 p-1 rounded opacity-0 group-hover:opacity-100 text-surface-300 hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 transition-all duration-150"
+                                title="Delete"
+                              >
+                                <X className="w-3 h-3" strokeWidth={2.5} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Load more */}
+                  {searchHistory.length < historyTotal && (
+                    <button
+                      onClick={() => {
+                        const nextPage = historyPage + 1;
+                        setHistoryPage(nextPage);
+                        loadSearchHistory(nextPage);
+                      }}
+                      className="mt-3 text-xs text-primary-600 dark:text-primary-400 hover:underline font-medium"
                     >
-                      {isPendingConfirm ? (
-                        <>
-                          <span className="text-xs text-red-600 dark:text-red-400 font-medium">Delete "{item.word}"?</span>
-                          <button
-                            onClick={() => deleteHistoryItem(item.id)}
-                            className="ml-1.5 p-1 rounded text-red-500 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors"
-                            title="Confirm delete"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
-                          </button>
-                          <button
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="p-1 rounded text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors"
-                            title="Cancel"
-                          >
-                            <X className="w-3.5 h-3.5" strokeWidth={2} />
-                          </button>
-                        </>
-                      ) : isDeleting ? (
-                        <>
-                          <span className="text-sm text-surface-400 font-medium">{item.word}</span>
-                          <div className="ml-1.5 w-3.5 h-3.5 border-2 border-surface-300 border-t-transparent rounded-full animate-spin" />
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            onClick={() => { setQuery(item.word); searchWords(item.word); setConfirmDeleteId(null); }}
-                            className="text-sm text-surface-600 dark:text-surface-400 font-medium hover:text-surface-800 dark:hover:text-surface-200 transition-colors"
-                          >
-                            {item.word}
-                          </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(item.id); }}
-                            className="ml-1 p-1 rounded opacity-0 group-hover:opacity-100 text-surface-300 hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 transition-all duration-150"
-                            title="Delete"
-                          >
-                            <X className="w-3 h-3" strokeWidth={2.5} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                      Load more ({historyTotal - searchHistory.length} remaining)
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           )}
 
