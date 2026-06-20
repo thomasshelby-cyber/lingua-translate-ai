@@ -1,0 +1,1 @@
+# lingua-translate-ai
